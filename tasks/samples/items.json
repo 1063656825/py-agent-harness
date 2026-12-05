@@ -1,0 +1,45 @@
+{
+  "suite": "stage1-local-docs",
+  "title": "本地文档两件工具",
+  "stage": 1,
+  "corpus_dir": "corpus",
+  "allowed_tools": ["list_dir", "read_file"],
+  "grader_only_fields": ["gold_answer", "required_points", "expected_files"],
+  "note": "题目数据。本阶段没有读取它并调用模型的运行器。grader_only_fields 里的字段以后只给评测和复盘，上下文装配必须排除它们。corpus_dir 相对本 JSON 文件所在的 samples 目录。",
+  "items": [
+    {
+      "id": "q-rate-limit",
+      "question": "创建订单和查询订单的每分钟限额分别是多少？超出限额之后，两者分别怎么处理？",
+      "gold_answer": "创建订单每分钟 120 次，超出后返回 429，并冷却 30 秒。查询订单每分钟 600 次，超出后返回 429，不冷却，直接拒绝当次请求。",
+      "required_points": [
+        "创建订单每分钟 120 次",
+        "查询订单每分钟 600 次",
+        "创建订单超限后冷却 30 秒",
+        "查询订单超限后不冷却"
+      ],
+      "expected_files": ["api-limits.md"]
+    },
+    {
+      "id": "q-incident",
+      "question": "2024年11月12日价格事故的值班人是谁？最终认定的根因是什么？",
+      "gold_answer": "值班人是林夏。根因是价格缓存的键只含商品 ID，没有包含租户 ID。",
+      "required_points": [
+        "值班人是林夏",
+        "缓存键只含商品 ID",
+        "缓存键没有包含租户 ID"
+      ],
+      "expected_files": ["incident-2024-11.md"]
+    },
+    {
+      "id": "q-onboarding",
+      "question": "新同学在第一周结束前必须完成哪两件事？师傅是谁？",
+      "gold_answer": "第一件是独立值一次白班，并在交接本上写下当天的未关闭告警数量。第二件是把《接口限额》全文读完，向师傅复述创建订单和查询订单的限额差别。师傅是陈可。",
+      "required_points": [
+        "独立值一次白班并写下未关闭告警数量",
+        "读完接口限额并向师傅复述两种限额的差别",
+        "师傅是陈可"
+      ],
+      "expected_files": ["onboarding.md"]
+    }
+  ]
+}
