@@ -21,7 +21,7 @@
 通用脚手架会把这个 `while` 做成可运行的默认循环，并带上一家模型 SDK。
 本项目的循环以后仍然只调用旁边几层。记忆、知识库、评分和自我迭代不写进这个函数：记忆和知识若要进入模型视线，走装配器；评分走 `eval/`；改系统走 `iterate/`。
 
-本阶段停在哪里：构造器只保存协作者。`run` 的第一行就抛出 `NotImplementedError`，因此不会调用模型槽、装配器、工具或停止策略。`ContextAssembler.assemble` 已经可以单独调用，循环仍然不会去调用它。
+本阶段停在哪里：构造器只保存协作者。`run` 的第一行就抛出 `NotImplementedError`，因此不会调用模型槽、装配器、工具或停止策略。`ContextAssembler.assemble` 已经可以单独调用。`ScriptedModelSlot.propose` 也可以单独调用，它只返回预定的 `Decision`。循环仍然不会去调用这两层。
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ class AgentLoop:
     """一次任务的入口。阶段 1 的实例可以创建，不能跑题。
 
     构造参数的类型标注是阶段 1 手里的空槽和占位类。
+    `ScriptedModelSlot` 已经有同一个 `propose`，返回 `Decision`。循环以后只使用这个决定。`run` 现在不调用它。
     下一阶段可以换成带同样方法的对象：模型槽提供 `propose`，装配器提供 `assemble`，
     工具提供 `spec` 与 `run`，策略提供 `decide`。
     构造器只保存这些对象，不检查方法，也不调用它们。
