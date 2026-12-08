@@ -4,7 +4,8 @@
 数据类的形状约束还在；样例题目和语料互相一致。
 
 两件只读工具已经会在语料根内执行，细节在 `test_tools.py`。
-这里只确认循环仍然不会去调用它们，装配、模型槽和停止策略也仍然拒绝。
+上下文装配已经能离线收成消息，细节在 `test_context.py`。
+这里只确认循环仍然不会去调用它们，模型槽和停止策略也仍然拒绝。
 
 它们不给题目打分，也不假装自己是评测门。
 运行：在仓库根目录执行 `python -m unittest discover -s tests -v`
@@ -98,13 +99,13 @@ class LoopBoundaryTest(unittest.TestCase):
         self.assertEqual(tool.calls, 0)
         self.assertEqual(policy.calls, 0)
 
-    def test_non_tool_collaborators_still_refuse(self) -> None:
+    def test_model_and_stop_still_refuse_while_context_assembles(self) -> None:
         task = sample_task()
         trace = Trace(task_id=task.id)
+        messages = ContextAssembler().assemble(task, trace, [])
+        self.assertGreaterEqual(len(messages), 2)
         with self.assertRaises(NotImplementedError):
-            ContextAssembler().assemble(task, trace, [])
-        with self.assertRaises(NotImplementedError):
-            EmptyModelSlot().propose([], [])
+            EmptyModelSlot().propose(messages, [])
         with self.assertRaises(NotImplementedError):
             ThresholdStopPolicy().decide(task, trace, None)
 

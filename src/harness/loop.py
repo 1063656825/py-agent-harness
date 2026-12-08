@@ -21,7 +21,7 @@
 通用脚手架会把这个 `while` 做成可运行的默认循环，并带上一家模型 SDK。
 本项目的循环以后仍然只调用旁边几层。记忆、知识库、评分和自我迭代不写进这个函数：记忆和知识若要进入模型视线，走装配器；评分走 `eval/`；改系统走 `iterate/`。
 
-本阶段停在哪里：构造器只保存协作者。`run` 的第一行就抛出 `NotImplementedError`，因此不会调用模型槽、装配器、工具或停止策略。
+本阶段停在哪里：构造器只保存协作者。`run` 的第一行就抛出 `NotImplementedError`，因此不会调用模型槽、装配器、工具或停止策略。`ContextAssembler.assemble` 已经可以单独调用，循环仍然不会去调用它。
 """
 
 from __future__ import annotations

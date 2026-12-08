@@ -1,21 +1,25 @@
-"""上下文装配。决定模型这一轮允许看见什么。
+"""上下文装配。决定模型这一步允许看见什么。
 
 这一层负责：把合法材料收成消息列表。循环以后只拿这个列表去问模型槽，自己不拼接提示词。
+装配结果是模型这一步看见的上下文。它不是长期记忆，也不是知识库。
 
 为什么单独成层：记忆和知识库以后都会想把自己的片段放进同一次请求。
 若拼接发生在循环里，每增加一种材料都要修改循环，金标准也容易跟着题面一起被贴进去。
 装配器是唯一的门。新材料要进上下文，就改这一个地方，并在这里写明它为什么有资格进入。
 
-常见做法：把历史对话、打开过的文件、临时笔记尽量拼进同一次请求，长度靠感觉砍。
-本设计在阶段 1 只承认三种材料：题面、允许使用的工具说明、已经发生的轨迹。
-`gold_answer`、`required_points`、`expected_files` 留在评测侧。
+常见做法：在循环里面用字符串拼接。历史对话、打开过的文件、临时笔记尽量拼进同一次请求，长度靠感觉砍。
+本设计只承认三种材料：题面、这道题允许使用的工具说明、轨迹里最近 `max_trace_steps` 步。
+`gold_answer`、`required_points`、`expected_files` 留在评测侧，这里不读取它们。
+语料根的路径也不写入消息；模型只能在工具参数里填相对路径。
 记忆检索结果和知识库片段各有自己的目录，本阶段不进消息列表。
 
 通用脚手架通常把「状态」当成一段会增长的对话，调用方再自行追加系统提示。
-本项目把预算做成装配器的构造参数：默认只准备把最近 `DEFAULT_MAX_TRACE_STEPS` 步放进上下文。
+本项目把预算做成装配器的构造参数：默认只把最近 `DEFAULT_MAX_TRACE_STEPS` 步放进上下文。
 这个数字管「看见多长」，不管「整次运行何时停止」。停止的步数上限在 `stop.py`，两个数故意不同。
 
-本阶段停在哪里：构造器保存步数上限。`assemble` 抛出 `NotImplementedError`，不裁剪轨迹，也不生成消息。
+本阶段停在哪里：`assemble` 会生成消息，并丢掉窗口之外的轨迹步骤。
+它不调用模型，不读语料，不执行工具，不检索记忆或知识库，也不决定是否停止。
+`AgentLoop.run` 仍然不会调用它。想看见结果，运行 `examples/assemble_context.py`。
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from harness.tools import ToolSpec
-from harness.trace import Trace
+from harness.trace import StepKind, Trace, TraceStep
 from harness.types import TaskItem
 
 # 放进上下文的轨迹步数。停止策略的步数上限是另一件事，见 stop.py。
@@ -34,9 +38,10 @@ DEFAULT_MAX_TRACE_STEPS = 6
 class Role(Enum):
     """消息的说话者。取值用英文，是为了和以后常见的对话接口对齐。
 
-    SYSTEM 表示脚手架写的规则，USER 表示题面或用户侧材料，
-    ASSISTANT 表示模型已经给出的决定的文本形式，TOOL 表示工具结果的文本形式。
-    阶段 1 还不会生成这些消息。工具调用本身用 `model.Decision` 表示，不塞进厂商私有字段。
+    SYSTEM 表示脚手架写的规则，也表示轨迹里已经记下的停止意见。
+    USER 表示题面。ASSISTANT 表示模型已经给出的决定的文本形式。
+    TOOL 表示工具结果的文本形式。
+    工具调用本身用 `model.Decision` 表示，不塞进厂商私有字段。
     """
 
     SYSTEM = "system"
@@ -56,8 +61,8 @@ class Message:
 class ContextAssembler:
     """把一道题和当前轨迹收成消息列表。
 
-    以后的合法输入只有 `task.question`、工具说明和 `trace` 里最近若干步。
-    调用方即使持有整道 `TaskItem`，实现时也必须忽略金标准三项。
+    合法输入只有 `task.question`、允许名单里的工具说明，和 `trace` 里最近若干步。
+    调用方即使持有整道 `TaskItem`，实现也只读取题面和允许名单，忽略金标准三项。
     """
 
     def __init__(self, max_trace_steps: int = DEFAULT_MAX_TRACE_STEPS) -> None:
@@ -71,10 +76,98 @@ class ContextAssembler:
         trace: Trace,
         tool_specs: list[ToolSpec],
     ) -> list[Message]:
-        """返回这一轮的消息列表。阶段 1 不装配。"""
-        raise NotImplementedError(
-            "上下文装配还没有写。以后只放入题面、工具说明和最近 "
-            f"{self.max_trace_steps} 步轨迹。金标准、要点、预期文件、记忆和知识库片段不进这里。"
-            f"当前题目 id 为 {task.id!r}，已有轨迹 {len(trace.steps)} 步，"
-            f"工具说明 {len(tool_specs)} 份。"
-        )
+        """返回这一步的消息列表。不调用模型，也不读语料。"""
+        if not isinstance(task, TaskItem):
+            raise TypeError("task 需要是 TaskItem")
+        if not isinstance(trace, Trace):
+            raise TypeError("trace 需要是 Trace")
+        if not isinstance(tool_specs, list):
+            raise TypeError("tool_specs 需要是 ToolSpec 的列表")
+
+        # 只读题面和允许名单。金标准三项、语料根路径、trace.final_answer 都不读。
+        question = task.question
+        admitted = _admit_tool_specs(task.allowed_tools, tool_specs)
+        visible = list(trace.steps[-self.max_trace_steps :])
+        messages = [
+            Message(
+                role=Role.SYSTEM,
+                content=_system_text(admitted, len(trace.steps), self.max_trace_steps),
+            ),
+            Message(role=Role.USER, content=f"题面：\n{question}"),
+        ]
+        messages.extend(_step_message(step) for step in visible)
+        return messages
+
+
+def _admit_tool_specs(allowed: tuple[str, ...], tool_specs: list[ToolSpec]) -> list[ToolSpec]:
+    """留下同时出现在允许名单和传入说明里的工具，同名只留第一次。
+
+    不在允许名单里的说明连名字都不写进消息，避免被拒绝的工具变成另一条提示。
+    允许名单里有、但调用方没送来的说明，这里不补写。名单和工具表是否一致，是循环的事。
+    """
+    allowed_names = set(allowed)
+    admitted: list[ToolSpec] = []
+    seen: set[str] = set()
+    for spec in tool_specs:
+        if not isinstance(spec, ToolSpec):
+            raise TypeError("工具说明必须是 ToolSpec")
+        if spec.name not in allowed_names or spec.name in seen:
+            continue
+        seen.add(spec.name)
+        admitted.append(spec)
+    return admitted
+
+
+def _system_text(admitted: list[ToolSpec], total_steps: int, max_trace_steps: int) -> str:
+    lines = [
+        "这是模型在这一步看见的上下文。它只属于这一步，不是长期记忆，也不是知识库。",
+        "有资格进入的材料只有三样：题面、这道题允许使用的工具说明、轨迹里最近的若干步。",
+        "gold_answer、required_points、expected_files 留在评测侧，不会写进这些消息。",
+        "记忆检索结果和知识库片段本阶段不进入。",
+        "语料是这道题附带的本地文档目录，由工具在语料根内只读访问。填写参数时只能给出相对路径，不能指定语料根的真实位置。",
+        "",
+        "允许使用的工具：",
+    ]
+    if not admitted:
+        lines.append("（这一步没有被允许进入的工具说明。）")
+    else:
+        for spec in admitted:
+            lines.extend(_format_tool_spec(spec))
+    lines.append("")
+    lines.append(_budget_note(total_steps, max_trace_steps))
+    return "\n".join(lines)
+
+
+def _format_tool_spec(spec: ToolSpec) -> list[str]:
+    lines = [f"- {spec.name}：{spec.description}"]
+    for param in spec.parameters:
+        requirement = "必填" if param.required else "选填"
+        lines.append(f"  参数 {param.name}（{requirement}）：{param.description}")
+    return lines
+
+
+def _budget_note(total_steps: int, max_trace_steps: int) -> str:
+    kept = min(total_steps, max_trace_steps)
+    omitted = total_steps - kept
+    note = f"轨迹目前共 {total_steps} 步。这一步放入最近 {kept} 步（上限 {max_trace_steps}）。"
+    if omitted:
+        return note + f"\n更早的 {omitted} 步仍留在轨迹里，但不进入这一步的上下文。"
+    return note + "\n没有更早的步骤被留在上下文之外。"
+
+
+def _step_message(step: TraceStep) -> Message:
+    """按步骤种类选择说话者。决定不是工具结果，停止意见也不是模型说过的话。"""
+    if step.kind is StepKind.DECISION:
+        lines = [step.detail]
+        if step.tool_name:
+            lines.append(f"工具名：{step.tool_name}")
+        return Message(role=Role.ASSISTANT, content="\n".join(lines))
+    if step.kind is StepKind.TOOL_RESULT:
+        if step.tool_name:
+            content = f"工具结果（{step.tool_name}）：\n{step.detail}"
+        else:
+            content = f"工具结果：\n{step.detail}"
+        return Message(role=Role.TOOL, content=content)
+    if step.kind is StepKind.STOP:
+        return Message(role=Role.SYSTEM, content=f"停止意见：{step.detail}")
+    raise ValueError(f"未知的轨迹步骤种类：{step.kind!r}")

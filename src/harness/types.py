@@ -33,7 +33,7 @@ class TaskItem:
     `corpus_dir` 是语料根目录，以后由循环传给工具的 `corpus_root`。
     `allowed_tools` 是这道题的行动空间。阶段 1 的样例只用 `list_dir` 和 `read_file`。
 
-    上下文装配以后只能拿走 `question`、`corpus_dir` 的用途说明和 `allowed_tools` 对应的工具说明。
+    上下文装配只能拿走 `question`、语料目录的用途说明（不拿走路径本身）和 `allowed_tools` 对应的工具说明。
     `gold_answer`、`required_points`、`expected_files` 留在评测侧。
     """
 
