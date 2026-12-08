@@ -3,6 +3,9 @@
 这些测试确认三件事：公开入口拒绝运行且不会顺带调用协作者；
 数据类的形状约束还在；样例题目和语料互相一致。
 
+两件只读工具已经会在语料根内执行，细节在 `test_tools.py`。
+这里只确认循环仍然不会去调用它们，装配、模型槽和停止策略也仍然拒绝。
+
 它们不给题目打分，也不假装自己是评测门。
 运行：在仓库根目录执行 `python -m unittest discover -s tests -v`
 """
@@ -95,7 +98,7 @@ class LoopBoundaryTest(unittest.TestCase):
         self.assertEqual(tool.calls, 0)
         self.assertEqual(policy.calls, 0)
 
-    def test_each_collaborator_refuses_on_its_own(self) -> None:
+    def test_non_tool_collaborators_still_refuse(self) -> None:
         task = sample_task()
         trace = Trace(task_id=task.id)
         with self.assertRaises(NotImplementedError):
@@ -104,10 +107,14 @@ class LoopBoundaryTest(unittest.TestCase):
             EmptyModelSlot().propose([], [])
         with self.assertRaises(NotImplementedError):
             ThresholdStopPolicy().decide(task, trace, None)
-        with self.assertRaises(NotImplementedError):
-            ListDirTool().run({"path": ""}, corpus_root=str(CORPUS))
-        with self.assertRaises(NotImplementedError):
-            ReadFileTool().run({"path": "api-limits.md"}, corpus_root=str(CORPUS))
+
+    def test_readonly_tools_execute_while_the_loop_does_not_call_them(self) -> None:
+        listed = ListDirTool().run({"path": ""}, corpus_root=str(CORPUS))
+        self.assertTrue(listed.ok)
+        self.assertIn("api-limits.md", listed.content.splitlines())
+        read = ReadFileTool().run({"path": "api-limits.md"}, corpus_root=str(CORPUS))
+        self.assertTrue(read.ok)
+        self.assertIn("120", read.content)
 
     def test_tool_specs_are_readable_without_io(self) -> None:
         names = [ListDirTool().spec().name, ReadFileTool().spec().name]
