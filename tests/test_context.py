@@ -1,7 +1,8 @@
 """上下文装配：这一步模型看见什么。
 
 这些测试驱动 `ContextAssembler.assemble`。
-消息里要有规则、题面、允许的工具说明，以及轨迹里最近的若干步。
+消息里要有规则、题面、允许的工具说明，以及轨迹里最近的若干次完整交互。
+一次工具调用和紧随的结果算一次。窗口为 1 时，这两条都要留下。
 评测侧的金标准三项不能出现。装配不调用模型，也不读语料。
 
 运行：在仓库根目录执行 `python -m unittest tests.test_context -v`
@@ -48,6 +49,11 @@ def joined(messages) -> str:
     return "\n".join(message.content for message in messages)
 
 
+def _append_exchange(trace: Trace, call: str, result: str, tool_name: str) -> None:
+    trace.append(TraceStep(kind=StepKind.DECISION, detail=call, tool_name=tool_name))
+    trace.append(TraceStep(kind=StepKind.TOOL_RESULT, detail=result, tool_name=tool_name))
+
+
 class AssembleContentsTest(unittest.TestCase):
     def test_opening_messages_hold_rules_question_and_allowed_tools(self) -> None:
         specs = [ListDirTool().spec(), ReadFileTool().spec()]
@@ -57,6 +63,10 @@ class AssembleContentsTest(unittest.TestCase):
         self.assertIs(messages[0].role, Role.SYSTEM)
         self.assertIn(
             "这是模型在这一步看见的上下文。它只属于这一步，不是长期记忆，也不是知识库。",
+            messages[0].content,
+        )
+        self.assertIn(
+            "有资格进入的材料只有三样：题面、这道题允许使用的工具说明、轨迹里最近的若干次完整交互。",
             messages[0].content,
         )
         self.assertIn("list_dir", messages[0].content)
@@ -93,38 +103,105 @@ class AssembleContentsTest(unittest.TestCase):
         self.assertNotIn("不是长期记忆", messages[4].content)
         self.assertEqual(sum(message.content.count("不是长期记忆") for message in messages), 1)
 
-    def test_recent_steps_stay_and_older_steps_stay_out(self) -> None:
+    def test_window_of_one_keeps_the_latest_call_and_its_result(self) -> None:
         trace = Trace(task_id="q-rate-limit")
-        trace.append(TraceStep(kind=StepKind.DECISION, detail="OMITTED_STEP_不应出现"))
-        trace.append(TraceStep(kind=StepKind.DECISION, detail="KEPT_DECISION_应出现", tool_name="read_file"))
-        trace.append(TraceStep(kind=StepKind.TOOL_RESULT, detail="KEPT_TOOL_应出现", tool_name="read_file"))
+        _append_exchange(trace, "更早调用不应出现", "更早结果不应出现", "list_dir")
+        _append_exchange(trace, "最近调用应出现", "最近结果应出现", "read_file")
 
-        messages = ContextAssembler(max_trace_steps=2).assemble(task_with_gold(), trace, [])
+        messages = ContextAssembler(max_trace_steps=1).assemble(task_with_gold(), trace, [])
         text = joined(messages)
-        self.assertNotIn("OMITTED_STEP_不应出现", text)
-        self.assertIn("KEPT_DECISION_应出现", text)
-        self.assertIn("KEPT_TOOL_应出现", text)
-        self.assertIn("更早的 1 步仍留在轨迹里，但不进入这一步的上下文。", text)
-        self.assertLess(text.index("KEPT_DECISION_应出现"), text.index("KEPT_TOOL_应出现"))
+        self.assertNotIn("更早调用不应出现", text)
+        self.assertNotIn("更早结果不应出现", text)
+        self.assertIn("最近调用应出现", text)
+        self.assertIn("最近结果应出现", text)
+        self.assertLess(text.index("最近调用应出现"), text.index("最近结果应出现"))
+        self.assertIn("轨迹目前共 4 条记录，分成 2 次完整交互。", text)
+        self.assertIn("这一步放入最近 1 次（上限 1 次），共 2 条记录。", text)
+        self.assertIn("更早的 1 次完整交互仍留在轨迹里，但不进入这一步的上下文。", text)
+        self.assertIn("按单条记录切片会把一次调用和它的结果拆开。", text)
 
-    def test_short_trace_keeps_every_step(self) -> None:
+    def test_window_of_two_keeps_two_interactions_not_two_records(self) -> None:
+        trace = Trace(task_id="q-rate-limit")
+        _append_exchange(trace, "交互甲调用不应出现", "交互甲结果不应出现", "list_dir")
+        _append_exchange(trace, "交互乙调用应出现", "交互乙结果应出现", "read_file")
+        _append_exchange(trace, "交互丙调用应出现", "交互丙结果应出现", "read_file")
+
+        text = joined(ContextAssembler(max_trace_steps=2).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("交互甲调用不应出现", text)
+        self.assertNotIn("交互甲结果不应出现", text)
+        for detail in ("交互乙调用应出现", "交互乙结果应出现", "交互丙调用应出现", "交互丙结果应出现"):
+            self.assertIn(detail, text)
+        self.assertIn("轨迹目前共 6 条记录，分成 3 次完整交互。", text)
+        self.assertIn("这一步放入最近 2 次（上限 2 次），共 4 条记录。", text)
+        self.assertIn("更早的 1 次完整交互仍留在轨迹里，但不进入这一步的上下文。", text)
+
+    def test_rejected_call_and_stop_are_separate_interactions(self) -> None:
+        trace = Trace(task_id="q-rate-limit")
+        _append_exchange(trace, "更早调用不应出现", "更早结果不应出现", "list_dir")
+        trace.append(TraceStep(kind=StepKind.DECISION, detail="被拒绝的调用应出现", tool_name="shell"))
+        trace.append(TraceStep(kind=StepKind.STOP, detail="停止意见应出现"))
+
+        kept = joined(ContextAssembler(max_trace_steps=2).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("更早调用不应出现", kept)
+        self.assertNotIn("更早结果不应出现", kept)
+        self.assertIn("被拒绝的调用应出现", kept)
+        self.assertIn("停止意见应出现", kept)
+
+        only_stop = joined(ContextAssembler(max_trace_steps=1).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("被拒绝的调用应出现", only_stop)
+        self.assertIn("停止意见应出现", only_stop)
+
+    def test_final_answer_and_stop_are_separate_interactions(self) -> None:
+        trace = Trace(task_id="q-rate-limit")
+        _append_exchange(trace, "更早调用不应出现", "更早结果不应出现", "read_file")
+        trace.append(TraceStep(kind=StepKind.DECISION, detail="最终回答应出现"))
+        trace.append(TraceStep(kind=StepKind.STOP, detail="停止意见应出现"))
+
+        text = joined(ContextAssembler(max_trace_steps=2).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("更早调用不应出现", text)
+        self.assertNotIn("更早结果不应出现", text)
+        self.assertIn("最终回答应出现", text)
+        self.assertIn("停止意见应出现", text)
+
+    def test_orphan_tool_result_is_its_own_interaction(self) -> None:
+        trace = Trace(task_id="q-rate-limit")
+        trace.append(TraceStep(kind=StepKind.TOOL_RESULT, detail="落单结果不应出现", tool_name="read_file"))
+        _append_exchange(trace, "最近调用应出现", "最近结果应出现", "read_file")
+
+        text = joined(ContextAssembler(max_trace_steps=1).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("落单结果不应出现", text)
+        self.assertIn("最近调用应出现", text)
+        self.assertIn("最近结果应出现", text)
+
+    def test_decision_without_a_tool_name_does_not_absorb_the_next_result(self) -> None:
+        trace = Trace(task_id="q-rate-limit")
+        trace.append(TraceStep(kind=StepKind.DECISION, detail="没有工具名不应配上结果"))
+        trace.append(TraceStep(kind=StepKind.TOOL_RESULT, detail="落单结果应单独出现", tool_name="read_file"))
+
+        text = joined(ContextAssembler(max_trace_steps=1).assemble(task_with_gold(), trace, []))
+        self.assertNotIn("没有工具名不应配上结果", text)
+        self.assertIn("落单结果应单独出现", text)
+
+    def test_short_trace_keeps_every_interaction(self) -> None:
         trace = Trace(task_id="q-rate-limit")
         trace.append(TraceStep(kind=StepKind.DECISION, detail="仅有的一步"))
         messages = ContextAssembler(max_trace_steps=2).assemble(task_with_gold(), trace, [])
         text = joined(messages)
         self.assertIn("仅有的一步", text)
-        self.assertIn("没有更早的步骤被留在上下文之外。", text)
+        self.assertIn("没有更早的完整交互被留在上下文之外。", text)
         self.assertNotIn("仍留在轨迹里，但不进入", text)
 
-    def test_default_window_drops_only_the_steps_past_the_budget(self) -> None:
+    def test_default_window_drops_only_interactions_past_the_budget(self) -> None:
         trace = Trace(task_id="q-rate-limit")
         for index in range(7):
-            trace.append(TraceStep(kind=StepKind.DECISION, detail=f"窗口步骤-{index}"))
+            _append_exchange(trace, f"窗口调用-{index}", f"窗口结果-{index}", "read_file")
         text = joined(ContextAssembler().assemble(task_with_gold(), trace, []))
-        self.assertNotIn("窗口步骤-0", text)
+        self.assertNotIn("窗口调用-0", text)
+        self.assertNotIn("窗口结果-0", text)
         for index in range(1, 7):
-            self.assertIn(f"窗口步骤-{index}", text)
-        self.assertIn("更早的 1 步仍留在轨迹里，但不进入这一步的上下文。", text)
+            self.assertIn(f"窗口调用-{index}", text)
+            self.assertIn(f"窗口结果-{index}", text)
+        self.assertIn("更早的 1 次完整交互仍留在轨迹里，但不进入这一步的上下文。", text)
 
     def test_disallowed_and_duplicate_tool_specs_do_not_enter(self) -> None:
         allowed = ListDirTool().spec()
@@ -203,15 +280,18 @@ class ExampleScriptTest(unittest.TestCase):
         self.assertIn("messages=4", example.stdout)
         self.assertIn("创建订单和查询订单的每分钟限额分别是多少？", example.stdout)
         self.assertIn("KEPT_TOOL_示例正文", example.stdout)
+        self.assertIn("提出读取限额说明", example.stdout)
         self.assertIn("不是长期记忆", example.stdout)
         self.assertIn("不是知识库", example.stdout)
-        self.assertIn("上限 2", example.stdout)
+        self.assertIn("上限 1 次", example.stdout)
+        self.assertIn("完整交互", example.stdout)
         for secret in (
             "GOLD_ANSWER_不应出现",
             "REQUIRED_POINT_不应出现",
             "EXPECTED_FILE_不应出现.md",
             "CORPUS_PATH_不应出现",
             "OMITTED_STEP_不应出现",
+            "OMITTED_RESULT_不应出现",
             "DISALLOWED_SPEC_不应出现",
         ):
             self.assertNotIn(secret, example.stdout)
