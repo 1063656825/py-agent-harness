@@ -1,9 +1,9 @@
 """打印阶段说明。
 
-运行方式：`PYTHONPATH=src python -m harness`
+运行：`PYTHONPATH=src python -m harness`
 
 这个入口不调用 `AgentLoop.run`，不读取样例，也不访问网络。
-它存在，是为了让你有一个明确的命令确认自己站在阶段 1，而不是误以为缺了一个启动脚本。
+它用来确认当前是阶段 1。
 """
 
 from harness import STAGE, STAGE_NOTE

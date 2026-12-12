@@ -2,7 +2,6 @@
 
 这些测试驱动 `AgentLoop.run`。循环只保留顺序。
 它不拼提示词，不判断路径，不发明停止原因，不读金标准，也不接真实模型。
-
 运行：在仓库根目录执行 `python -m unittest tests.test_loop -v`
 """
 

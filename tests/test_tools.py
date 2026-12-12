@@ -1,8 +1,7 @@
 """只读工具的执行与沙箱。
 
-这些测试驱动 `list_dir` / `read_file`：样例语料要能真正列出和读到；
+这些测试驱动 `list_dir` / `read_file`。样例语料要能列出和读到。
 离开语料根的路径必须失败，并且失败结果里不能带出根外的正文。
-
 它们不调用模型，也不跑 `AgentLoop`。
 运行：在仓库根目录执行 `python -m unittest tests.test_tools -v`
 """

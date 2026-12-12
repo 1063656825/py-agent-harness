@@ -1,9 +1,8 @@
-"""手工组装一条轨迹，用来看清数据形状。
+"""手工组装一条轨迹并打印，用来看清数据形状。
 
-运行：在仓库根目录执行 `python examples/build_trace.py`
+在仓库根目录运行：`python examples/build_trace.py`
 
-这个脚本不调用 AgentLoop，不读语料，不访问网络。
-它存在，是因为阶段 1 仍应该能用手碰到 Trace，而不必等到循环写完。
+不调用 AgentLoop，不读语料，不访问网络。
 """
 
 from __future__ import annotations

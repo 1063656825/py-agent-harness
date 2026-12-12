@@ -1,24 +1,8 @@
-"""题目这一个名词。
+"""题目 `TaskItem`。一次运行要接收的那一道题。
 
-这一层负责：定义 `TaskItem`，也就是一次运行要接收的那道题。
-循环、上下文装配、停止策略都会读到它。工具读不到整道题。
-
-为什么单独成文件：题目若定义在 `loop.py` 里，循环文件会变成「什么都放」的抽屉。
-其他名词放在使用它们的那一层旁边：
-
-- 消息在 `context.py`
-- 决定在 `model.py`
-- 工具说明在 `tools.py`
-- 停止意见在 `stop.py`
-- 轨迹在 `trace.py`
-
-常见做法：用一个字典传递题目，金标准、题面、文件路径混在同一些键里，全靠调用方记得哪些键不能给模型看。
-本设计：`TaskItem` 把字段写明。`question` 可以进入上下文。`gold_answer`、`required_points`、`expected_files` 只给以后的评测和复盘。
-
-通用脚手架常常把题目藏进框架自己的任务对象，字段由框架解释。
-本项目把题目留成普通数据类。以后记忆和评测会新增自己的类型，题目仍然表示「这一次要回答的问题」，不会改成聊天记录。
-
-本阶段停在哪里：你可以手工构造一道题，交给循环。这里没有「从 JSON 读入并开始运行」的函数。循环不在这个文件里加载题目。
+循环、上下文装配和停止策略会读取它。工具读不到整道题。
+这里可以手工构造一道题。没有从 JSON 读入并开始运行的函数。
+字段谁能进入上下文，见 `docs/04-目录导读.md`。字段表见 `tasks/README.md`。
 """
 
 from __future__ import annotations
@@ -30,11 +14,11 @@ from dataclasses import dataclass
 class TaskItem:
     """一道题。
 
-    `corpus_dir` 是语料根目录，以后由循环传给工具的 `corpus_root`。
-    `allowed_tools` 是这道题的行动空间。阶段 1 的样例只用 `list_dir` 和 `read_file`。
+    `corpus_dir` 是语料根。循环把它传给工具的 `corpus_root`。
+    `allowed_tools` 是这道题允许使用的工具。阶段 1 的样例只用 `list_dir` 和 `read_file`。
 
-    上下文装配只能拿走 `question`、语料目录的用途说明（不拿走路径本身）和 `allowed_tools` 对应的工具说明。
-    `gold_answer`、`required_points`、`expected_files` 留在评测侧。
+    上下文装配只读取 `question`，以及 `allowed_tools` 对应的工具说明。它不把语料根路径写进消息。
+    `gold_answer`、`required_points`、`expected_files` 只给以后的评测和复盘。
     """
 
     id: str
