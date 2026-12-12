@@ -4,8 +4,8 @@
 策略看着题目的允许名单、整条轨迹和最近一次决定。
 四类原因是最终回答、步数上限、工具不在名单、重复调用。
 多条原因同时成立时只留下优先级更高的一个。
-策略不修改轨迹，不执行工具，不调用模型，也不由循环调用。
-`AgentLoop.run` 仍然拒绝。
+策略不修改轨迹，不执行工具，不调用模型。
+循环会先追加决定再询问它；策略自己仍然不写停止步，也不写最终回答。
 
 运行：在仓库根目录执行 `python -m unittest tests.test_stop -v`
 """
@@ -274,23 +274,37 @@ class PolicyBoundaryTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             policy.decide(task(), ready, "最终回答")  # type: ignore[arg-type]
 
-    def test_loop_still_refuses_without_asking_the_policy(self) -> None:
-        class CountingPolicy(ThresholdStopPolicy):
+    def test_loop_asks_the_policy_after_appending_and_keeps_its_reason(self) -> None:
+        class RecordingPolicy(ThresholdStopPolicy):
             def __init__(self) -> None:
                 super().__init__()
                 self.calls = 0
+                self.final_answer_during = "尚未询问"
+                self.last_kind = None
 
-            def decide(self, *args, **kwargs):
+            def decide(self, item, trace, last_decision):
                 self.calls += 1
-                return super().decide(*args, **kwargs)
+                self.final_answer_during = trace.final_answer
+                self.last_kind = None if not trace.steps else trace.steps[-1].kind
+                self.saw_stop = any(step.kind is StepKind.STOP for step in trace.steps)
+                return super().decide(item, trace, last_decision)
 
-        policy = CountingPolicy()
-        loop = AgentLoop(ScriptedModelSlot([final_call()]), ContextAssembler(), (ReadFileTool(),), policy)
-        with self.assertRaises(NotImplementedError):
-            loop.run(task())
-        self.assertEqual(policy.calls, 0)
-        opinion = policy.decide(task(), Trace(task_id="q-rate-limit"), final_call())
-        self.assertIs(opinion.reason, StopReason.FINAL_ANSWER)
+        policy = RecordingPolicy()
+        loop = AgentLoop(
+            ScriptedModelSlot([final_call()]),
+            ContextAssembler(),
+            (ListDirTool(), ReadFileTool()),
+            policy,
+        )
+        trace = loop.run(task())
+        self.assertEqual(policy.calls, 1)
+        self.assertIsNone(policy.final_answer_during)
+        self.assertIs(policy.last_kind, StepKind.DECISION)
+        self.assertFalse(policy.saw_stop)
+        self.assertEqual(trace.final_answer, "预定的最终回答")
+        self.assertIs(trace.steps[-1].kind, StepKind.STOP)
+        self.assertIn(StopReason.FINAL_ANSWER.value, trace.steps[-1].detail)
+        self.assertNotIn(GOLD, trace.steps[-1].detail)
 
 
 class ExampleScriptTest(unittest.TestCase):

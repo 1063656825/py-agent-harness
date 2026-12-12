@@ -4,7 +4,7 @@
 槽接受装配好的消息和工具说明，按脚本返回一个最终回答或一次工具调用。
 非法决定沿用 `Decision` 已有的形状检查。槽不阅读消息正文来改主意，
 也不执行工具、不装配上下文、不决定停止。
-`EmptyModelSlot.propose` 与 `AgentLoop.run` 仍然拒绝。
+`EmptyModelSlot.propose` 仍然拒绝。循环若用脚本槽跑完，会按顺序用掉决定，不会另接一家模型。
 
 运行：在仓库根目录执行 `python -m unittest tests.test_model -v`
 """
@@ -156,23 +156,28 @@ class SlotBoundaryTest(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             EmptyModelSlot().propose(messages, [])
 
-    def test_loop_still_refuses_before_consuming_the_script(self) -> None:
-        slot = ScriptedModelSlot([tool_decision(), final_decision()])
+    def test_loop_consumes_the_script_without_a_real_model(self) -> None:
+        slot = ScriptedModelSlot([final_decision()])
         task = TaskItem(
             id="q-rate-limit",
             question="限额是多少？",
-            gold_answer="创建订单每分钟 120 次。",
-            required_points=("创建订单每分钟 120 次",),
-            expected_files=("api-limits.md",),
+            gold_answer="GOLD_ANSWER_不应出现",
+            required_points=("REQUIRED_POINT_不应出现",),
+            expected_files=("EXPECTED_FILE_不应出现.md",),
             corpus_dir="corpus",
             allowed_tools=("list_dir", "read_file"),
         )
         loop = AgentLoop(slot, ContextAssembler(), (ListDirTool(), ReadFileTool()), ThresholdStopPolicy())
-        with self.assertRaises(NotImplementedError):
-            loop.run(task)
-        decision = slot.propose(messages_asking_for_another_file(), [])
-        self.assertIs(decision.kind, DecisionKind.TOOL)
-        self.assertEqual(decision.arguments["path"], "api-limits.md")
+        trace = loop.run(task)
+        self.assertEqual(trace.final_answer, "预定的最终回答")
+        self.assertNotIn(task.gold_answer, trace.final_answer or "")
+        for step in trace.steps:
+            self.assertNotIn(task.gold_answer, step.detail)
+            for point in task.required_points:
+                self.assertNotIn(point, step.detail)
+        with self.assertRaises(ValueError) as caught:
+            slot.propose(messages_asking_for_another_file(), [])
+        self.assertIn("用完", str(caught.exception))
 
 
 class ExampleScriptTest(unittest.TestCase):

@@ -1,13 +1,13 @@
 """守住阶段 1 的边界。
 
-这些测试确认三件事：公开入口拒绝运行且不会顺带调用协作者；
+这些测试确认三件事：空的模型槽被循环问到时仍然拒绝，并且不会因此执行工具或询问停止策略；
 数据类的形状约束还在；样例题目和语料互相一致。
 
 两件只读工具已经会在语料根内执行，细节在 `test_tools.py`。
 上下文装配已经能离线收成消息，细节在 `test_context.py`。
 停止策略已经能离线给出继续或停止，细节在 `test_stop.py`。
-这里只确认循环仍然不会去调用它们，空的模型槽也仍然拒绝。
-离线脚本模型槽在 `test_model.py`。
+离线脚本模型槽在 `test_model.py`。循环怎样把这些层串起来，在 `test_loop.py`。
+这里确认空槽仍然拒绝，金标准不会因为循环问了一次空槽就进消息。
 
 它们不给题目打分，也不假装自己是评测门。
 运行：在仓库根目录执行 `python -m unittest discover -s tests -v`
@@ -57,49 +57,75 @@ def sample_task() -> TaskItem:
     )
 
 
-class Spy:
-    """记录被调用的次数。循环若偷偷开始工作，次数会变成 1。"""
+class RememberingEmpty(EmptyModelSlot):
+    """记下循环送进来的消息，然后仍然拒绝。"""
 
     def __init__(self) -> None:
-        self.calls = 0
+        self.messages: list | None = None
 
-    def propose(self, *args, **kwargs):
-        self.calls += 1
-        raise AssertionError("循环不应询问模型槽")
+    def propose(self, messages, tool_specs):
+        self.messages = list(messages)
+        return super().propose(messages, tool_specs)
+
+
+class CountingAssembler(ContextAssembler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
 
     def assemble(self, *args, **kwargs):
         self.calls += 1
-        raise AssertionError("循环不应装配上下文")
+        return super().assemble(*args, **kwargs)
+
+
+class CountingRead(ReadFileTool):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def run(self, arguments, *, corpus_root: str):
+        self.calls += 1
+        raise AssertionError("空槽拒绝时不应执行工具")
+
+
+class CountingPolicy(ThresholdStopPolicy):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
 
     def decide(self, *args, **kwargs):
         self.calls += 1
-        raise AssertionError("循环不应询问停止策略")
-
-    def run(self, *args, **kwargs):
-        self.calls += 1
-        raise AssertionError("循环不应执行工具")
-
-    def spec(self):
-        self.calls += 1
-        raise AssertionError("循环不应在 run 里读取工具说明")
+        return super().decide(*args, **kwargs)
 
 
 class LoopBoundaryTest(unittest.TestCase):
     def test_stage_is_one(self) -> None:
         self.assertEqual(STAGE, 1)
 
-    def test_run_refuses_without_calling_collaborators(self) -> None:
-        model = Spy()
-        assembler = Spy()
-        tool = Spy()
-        policy = Spy()
-        loop = AgentLoop(model, assembler, (tool,), policy)
-        with self.assertRaises(NotImplementedError):
+    def test_empty_model_refuses_without_tools_policy_or_gold(self) -> None:
+        model = RememberingEmpty()
+        assembler = CountingAssembler()
+        tool = CountingRead()
+        policy = CountingPolicy()
+        loop = AgentLoop(model, assembler, (ListDirTool(), tool), policy)
+        self.assertIsNone(model.messages)
+        with self.assertRaises(NotImplementedError) as caught:
             loop.run(sample_task())
-        self.assertEqual(model.calls, 0)
-        self.assertEqual(assembler.calls, 0)
+        message = str(caught.exception)
+        self.assertIn("模型槽是空的", message)
+        self.assertNotIn("循环还没有写", message)
+        self.assertEqual(assembler.calls, 1)
         self.assertEqual(tool.calls, 0)
         self.assertEqual(policy.calls, 0)
+        self.assertIsNotNone(model.messages)
+        blob = "\n".join(item.content for item in model.messages)
+        task = sample_task()
+        self.assertIn(task.question, blob)
+        self.assertNotIn(task.gold_answer, blob)
+        for point in task.required_points:
+            self.assertNotIn(point, blob)
+        for name in task.expected_files:
+            self.assertNotIn(name, blob)
+        self.assertNotIn(task.corpus_dir, blob)
 
     def test_empty_model_still_refuses_while_stop_can_continue(self) -> None:
         task = sample_task()
@@ -112,7 +138,7 @@ class LoopBoundaryTest(unittest.TestCase):
         self.assertFalse(opinion.should_stop)
         self.assertIsNone(opinion.reason)
 
-    def test_readonly_tools_execute_while_the_loop_does_not_call_them(self) -> None:
+    def test_readonly_tools_execute_on_the_sample_corpus(self) -> None:
         listed = ListDirTool().run({"path": ""}, corpus_root=str(CORPUS))
         self.assertTrue(listed.ok)
         self.assertIn("api-limits.md", listed.content.splitlines())

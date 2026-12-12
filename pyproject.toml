@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agent-harness"
 version = "0.1.0"
-description = "教学用智能体脚手架。阶段 1 有架构、类型、样例数据，在语料根内执行的两件只读工具，可离线打印的上下文装配，以及可离线作答的脚本模型槽。循环入口仍拒绝运行。"
+description = "教学用智能体脚手架。阶段 1 有架构、类型、样例数据，在语料根内执行的两件只读工具，可离线装配的上下文，可离线作答的脚本模型槽，可离线判断的停止策略，以及可离线跑完一道题的最小循环。不接真实模型。"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
