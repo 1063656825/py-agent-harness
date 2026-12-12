@@ -19,6 +19,7 @@
 
 本阶段停在哪里：`assemble` 会生成消息，并丢掉窗口之外的轨迹步骤。
 它不调用模型，不读语料，不执行工具，不检索记忆或知识库，也不决定是否停止。
+轨迹步骤上的 `arguments` 不写进消息。那份字典归停止策略比较重复调用，不在这里改写成另一段提示。
 `AgentLoop.run` 仍然不会调用它。想看见结果，运行 `examples/assemble_context.py`。
 """
 
@@ -156,7 +157,11 @@ def _budget_note(total_steps: int, max_trace_steps: int) -> str:
 
 
 def _step_message(step: TraceStep) -> Message:
-    """按步骤种类选择说话者。决定不是工具结果，停止意见也不是模型说过的话。"""
+    """按步骤种类选择说话者。决定不是工具结果，停止意见也不是模型说过的话。
+
+    `arguments` 不写进正文。停止策略直接读轨迹上的字典。
+    模型若要在上下文里看见参数，以后再改这里，并写明它为什么有资格进入。
+    """
     if step.kind is StepKind.DECISION:
         lines = [step.detail]
         if step.tool_name:

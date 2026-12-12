@@ -5,7 +5,8 @@
 
 两件只读工具已经会在语料根内执行，细节在 `test_tools.py`。
 上下文装配已经能离线收成消息，细节在 `test_context.py`。
-这里只确认循环仍然不会去调用它们，空的模型槽和停止策略也仍然拒绝。
+停止策略已经能离线给出继续或停止，细节在 `test_stop.py`。
+这里只确认循环仍然不会去调用它们，空的模型槽也仍然拒绝。
 离线脚本模型槽在 `test_model.py`。
 
 它们不给题目打分，也不假装自己是评测门。
@@ -100,15 +101,16 @@ class LoopBoundaryTest(unittest.TestCase):
         self.assertEqual(tool.calls, 0)
         self.assertEqual(policy.calls, 0)
 
-    def test_model_and_stop_still_refuse_while_context_assembles(self) -> None:
+    def test_empty_model_still_refuses_while_stop_can_continue(self) -> None:
         task = sample_task()
         trace = Trace(task_id=task.id)
         messages = ContextAssembler().assemble(task, trace, [])
         self.assertGreaterEqual(len(messages), 2)
         with self.assertRaises(NotImplementedError):
             EmptyModelSlot().propose(messages, [])
-        with self.assertRaises(NotImplementedError):
-            ThresholdStopPolicy().decide(task, trace, None)
+        opinion = ThresholdStopPolicy().decide(task, trace, None)
+        self.assertFalse(opinion.should_stop)
+        self.assertIsNone(opinion.reason)
 
     def test_readonly_tools_execute_while_the_loop_does_not_call_them(self) -> None:
         listed = ListDirTool().run({"path": ""}, corpus_root=str(CORPUS))

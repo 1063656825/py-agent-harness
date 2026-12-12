@@ -29,7 +29,7 @@
 | --- | --- |
 | `suite`、`title`、`stage`、`note` | 读仓库的人 |
 | `corpus_dir` | 以后的循环，用来填写工具的 `corpus_root` |
-| `allowed_tools` | 以后的循环和停止策略。本文件里只有 `list_dir` 和 `read_file` |
+| `allowed_tools` | 停止策略现在用它判断工具名是否允许。以后的循环也用它。本文件里只有 `list_dir` 和 `read_file` |
 | `grader_only_fields` | 提醒哪些题内字段必须排除在上下文之外 |
 
 每一道题：
